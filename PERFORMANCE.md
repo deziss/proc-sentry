@@ -1,51 +1,87 @@
 # proc-sentry Performance Report
 
+Numbers below come from `go test -bench=. ./collector/` against the repository's own synthetic
+`/proc` fixture, so they are reproducible rather than a one-off measurement on someone's laptop.
+
 ## Summary
 
-`proc-sentry` is a highly optimized, lightweight process exporter written in Go. It avoids disk I/O and uses minimal system resources.
+`proc-sentry` is a lightweight process exporter written in Go. It reads `/proc` (a memory-backed
+pseudo-filesystem) and performs no disk I/O.
 
-## Benchmarks
+## The property that matters: scrape cost is independent of host load
 
-### 1. Resource Efficiency
+Before the reliability work, `Collect()` walked `/proc` itself, so scrape latency scaled with the
+number of processes on the node and a scrape could block for as long as a full collection pass.
+`Collect()` now only loads a pre-computed immutable snapshot; all `/proc` work happens on the
+background loop.
 
-| Metric           | Value       | Notes                              |
-| :--------------- | :---------- | :--------------------------------- |
-| **Image Size**   | **12.6 MB** | Static binary built `FROM scratch` |
-| **Memory Usage** | **~7-8 MB** | Stable runtime memory footprint    |
-| **CPU Usage**    | **0.00%**   | Negligible impact on host          |
+Measured on the development machine (`go test -run TestScrapeCostIsFlatWithProcessCount -v`, best of
+several runs, `TOP_N=40`):
 
-### 2. Latency
+| Live processes | Avg scrape cost |
+|:---------------|:----------------|
+| 50             | ~180 µs         |
+| 1500           | ~260 µs         |
 
-| Operation           | Time       | Notes                                 |
-| :------------------ | :--------- | :------------------------------------ |
-| **Scrape Latency**  | **2.88ms** | Time to serve `/metrics` HTTP request |
-| **Update Interval** | 5.0s       | Background collection (non-blocking)  |
+A **30x** increase in host processes changed scrape cost by well under 2x, and the absolute numbers
+include HTTP recording and metric encoding, not just collection. The test asserts
+`cost(1500 procs) <= 10 x cost(50 procs) + 10ms`, so regressing to reading `/proc` on the scrape path
+(two orders of magnitude more expensive) fails CI instead of surfacing as a slow dashboard.
 
-### 3. Features
+Benchmarks:
 
-- [x] **Zero Disk Logging**: Writes to stdout only. The exporter itself generates effectively zero physical disk I/O (reads `/proc` from memory).
-- [x] **Container ID**: Automatic extraction for Docker/Kube.
-- [x] **User Resolution**: Zero-cost lookup via cached `/etc/passwd`.
-- [x] **Top N**: Configurable limit (default 50) to cap metric cardinality.
+| Benchmark | Meaning |
+|:----------|:--------|
+| `BenchmarkScrapePath/procs={50,500,5000}` | one HTTP scrape; must stay flat across all three |
+| `BenchmarkCollect/procs={50,500,5000}` | one `/proc` pass; linear by design, and never on the scrape path |
 
-## Scalability
+```bash
+go test -bench=. -benchmem -run='^$' ./collector/
+```
 
-The exporter uses a "Sort-Then-TopN" strategy on every tick.
+## Cardinality
 
-- **Complexity**: O(N log N) where N is total processes on host.
-- **Impact**: Even with 10,000 processes, sorting in Go is sub-millisecond.
-- **Concurrency**: Metric scraping is decoupled from collection, ensuring **instant** HTTP responses regardless of process count.
+Series count is bounded rather than proportional to host size:
 
-## Comparison: Base vs Enhanced (Ports+Toggles)
+- process series `<= 4 x TOP_N` (four ranking dimensions)
+- self telemetry is constant-size, keyed by runtime/dimension, never by PID
 
-| Metric         | Base Implementation | Enhanced (with Port Res) | Impact                   |
-| :------------- | :------------------ | :----------------------- | :----------------------- |
-| **Image Size** | 12.6 MB             | 12.6 MB                  | 0% (Static Binary)       |
-| **Memory**     | 7.89 MiB            | 8.29 MiB                 | +0.4 MiB (Insignificant) |
-| **Latency**    | 2.88 ms             | 2.18 ms                  | ~Same/Faster             |
+`TestCardinalityDoesNotGrowWithProcessCount` fails if 50 and 400 processes emit different series
+counts. `TestCardinalityBudget` additionally asserts that no dimension exceeds `TOP_N`.
 
-**Verdict**: The addition of "Top N Port Resolution" added virtually **zero overhead** to the exporter, maintaining its lightweight status while adding critical network visibility.
+## Cost drivers, worst first
+
+1. **Port resolution** (`ENABLE_PORTS=true`): reads `/proc/<pid>/fd` for each selected process, then
+   that process' own `net/tcp`. It is unbounded for a process holding many descriptors, which is why
+   `PORT_RESOLVE_BUDGET` (default `500ms`) caps it; when the budget is exhausted the remaining
+   `ports` labels are omitted for that pass rather than the loop overrunning.
+2. **`/proc/<pid>/exe` readlink** for selected processes, plus `/proc/<pid>/io` when
+   `ENABLE_DISK_IO=true`.
+3. **Ranking**: an `O(N log N)` sort over the live process set, once per pass — sub-millisecond at
+   10 000 processes.
+
+Items 1 and 2 run at most `4 x TOP_N` times per pass, never once per process per scrape.
+
+## Resource footprint
+
+| Metric | Value | Notes |
+|:-------|:------|:------|
+| Image size | single static binary `FROM scratch` | built with `-trimpath -ldflags "-s -w"`; measure with `docker image inspect proc-sentry --format '{{.Size}}'` |
+| Memory | scales with process count and `TOP_N` | raise the Kubernetes memory limit before raising `TOP_N` past ~200 |
+| CPU | one `/proc` pass per `SCRAPE_INTERVAL` | independent of scrape rate, since a scrape is a pointer load |
+
+## Features
+
+- [x] **No disk logging**: stdout only.
+- [x] **Container ID**: extracted from cgroup paths by path-component matching.
+- [x] **User resolution**: cached `/etc/passwd`, reloaded on mtime change, numeric-UID fallback.
+- [x] **Top N**: configurable limit (default 40) capping cardinality.
+- [x] **Label sanitising**: control characters and invalid UTF-8 from `/proc` are normalised with a
+  strict per-label byte cap (`command` 255, `full_path` 4096, `ports` 256). The fast path for
+  ordinary ASCII values does not allocate.
 
 ## Conclusion
 
-`proc-sentry` meets and exceeds the "super fast" and "light weight" requirements, performing significantly better than Python/Bash alternatives (~200MB images, slower shell execs).
+Steady-state cost is one `/proc` pass per `SCRAPE_INTERVAL` plus a constant-cost scrape. Work that
+scales with the host is confined to the loop, bounded by a budget where it is unbounded in principle,
+and covered by benchmarks plus the flat-cost assertion above.
