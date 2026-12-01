@@ -1,26 +1,16 @@
 package collector
 
-import "sort"
-
-// SelectTopN returns the union of top-N processes across CPU, Memory, DiskRead, DiskWrite.
-// At most 4*topN unique processes are returned.
+// SelectTopN returns the union of top-N processes across CPU, Memory, DiskRead and
+// DiskWrite, keyed by PID. At most 4*topN unique processes are returned, and only
+// processes with a non-zero value for the ranking dimension are included.
+//
+// The collector itself uses rankDimensions, which additionally records ranks; this
+// wrapper exists so the winner set can be computed and tested on its own.
 func SelectTopN(list []*Process, topN int) map[int]*Process {
-	winners := make(map[int]*Process)
-
-	addTop := func(less func(i, j int) bool, val func(*Process) float64) {
-		sort.Slice(list, less)
-		for i := 0; i < topN && i < len(list); i++ {
-			p := list[i]
-			if val(p) > 0 {
-				winners[p.PID] = p
-			}
-		}
+	_, union, _ := rankDimensions(list, topN)
+	winners := make(map[int]*Process, len(union))
+	for _, p := range union {
+		winners[p.PID] = p
 	}
-
-	addTop(func(i, j int) bool { return list[i].CPUPct > list[j].CPUPct }, func(p *Process) float64 { return p.CPUPct })
-	addTop(func(i, j int) bool { return list[i].MemRSS > list[j].MemRSS }, func(p *Process) float64 { return p.MemRSS })
-	addTop(func(i, j int) bool { return list[i].DiskRead > list[j].DiskRead }, func(p *Process) float64 { return p.DiskRead })
-	addTop(func(i, j int) bool { return list[i].DiskWrite > list[j].DiskWrite }, func(p *Process) float64 { return p.DiskWrite })
-
 	return winners
 }

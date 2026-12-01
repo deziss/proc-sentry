@@ -7,6 +7,9 @@ import (
 )
 
 // LoadUserMap reads /etc/passwd and returns a uid->username map.
+//
+// Deprecated: the map never reflects users created after startup. Use UserMap, which
+// reloads the file when it changes, instead.
 func LoadUserMap(path string) map[string]string {
 	m := make(map[string]string)
 
