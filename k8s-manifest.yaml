@@ -102,8 +102,8 @@ spec:
             - name: LIVENESS_STALL_TIMEOUT
               value: "0s"
             # "v1" preserves the historic label set. Set "v2" to drop
-            # rank/ports/full_path and shrink series count (see
-            # specs/001-reliability-hardening/contracts/metrics.md).
+            # rank/ports/full_path and shrink series count (the label sets are
+            # pinned by collector/schema_test.go).
             - name: METRIC_SCHEMA
               value: "v1"
           ports:

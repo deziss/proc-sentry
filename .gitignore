@@ -14,3 +14,9 @@ coverage.out
 
 # Tooling scratch
 graphify-out/
+
+# Spec-kit / agent scaffolding (local workflow tooling, not part of the product)
+.agents/
+.claude/
+.specify/
+specs/

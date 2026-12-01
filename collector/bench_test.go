@@ -9,9 +9,8 @@ import (
 )
 
 // TestCardinalityBudget pins the number of series the exporter emits so a config
-// change cannot silently multiply cardinality across a fleet. Per
-// specs/001-reliability-hardening/contracts/metrics.md, process series are capped at
-// 4 dimensions x TOP_N and self telemetry is constant-size.
+// change cannot silently multiply cardinality across a fleet. Process series are
+// capped at 4 dimensions x TOP_N and self telemetry is constant-size.
 func TestCardinalityBudget(t *testing.T) {
 	const topN = 10
 	const processes = 200 // more processes than TOP_N, so the cap binds

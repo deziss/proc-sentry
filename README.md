@@ -113,7 +113,7 @@ Every variable is validated at startup: an invalid value exits non-zero with a m
 | `PORT_RESOLVE_BUDGET` | `500ms` | Time budget for port resolution per collection pass. Valid range: 10ms-5s. When exceeded, remaining `ports` labels are omitted for that pass and `proc_scrape_errors_total{stage="port_resolve"}` increments. |
 | `LIVENESS_FAILURE_THRESHOLD` | `3` | Consecutive failed collection passes before `/healthz` reports unhealthy. Valid range: 1-100. `/readyz` is stricter and uses snapshot freshness (`3 x SCRAPE_INTERVAL`). |
 | `LIVENESS_STALL_TIMEOUT` | `0s` | How long the collection loop may go without *starting* a pass before `/healthz` reports unhealthy. `0` derives it as `10 x SCRAPE_INTERVAL`; otherwise 1s-30m. This catches a pass blocked in an uninterruptible read (a hung NFS/FUSE mount is the usual cause), which never counts as a failure because it never returns. |
-| `METRIC_SCHEMA` | `v1` | `v1` keeps the historic label set (`pid,user,command,runtime,rank,hostname,container_id,ports,full_path`). `v2` narrows value-metric labels to `pid,hostname` and moves volatile attributes to `proc_process_info`, so rank or listener changes stop creating new series. See [specs/001-reliability-hardening/contracts/metrics.md](specs/001-reliability-hardening/contracts/metrics.md). |
+| `METRIC_SCHEMA` | `v1` | `v1` keeps the historic label set (`pid,user,command,runtime,rank,hostname,container_id,ports,full_path`). `v2` narrows value-metric labels to `pid,hostname` and moves volatile attributes to `proc_process_info`, so rank or listener changes stop creating new series. Both label sets are pinned by `collector/schema_test.go`. |
 
 ## Health & Readiness
 

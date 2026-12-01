@@ -204,7 +204,7 @@ being documented or if a documented default drifts from the code. Deployment-rel
 | `PORT_RESOLVE_BUDGET` | `500ms`     | Bounds port resolution so it cannot stall the collection loop.           |
 | `LIVENESS_FAILURE_THRESHOLD` | `3`  | Consecutive failed passes before `/healthz` fails.                       |
 | `LIVENESS_STALL_TIMEOUT` | `0s` (= `10 x SCRAPE_INTERVAL`) | Also fails `/healthz` when no pass has started. Keep well above `3 x SCRAPE_INTERVAL`. |
-| `METRIC_SCHEMA`   | `v1`            | `v2` is opt-in and reduces label churn; see the metrics contract.        |
+| `METRIC_SCHEMA`   | `v1`            | `v2` is opt-in and reduces label churn; both label sets are pinned by `collector/schema_test.go`. |
 | `PROC_HOSTNAME`   | `os.Hostname()` | Set from `fieldRef: spec.nodeName` in Kubernetes.                        |
 | `METRICS_PORT`    | `9105`          | Also used as the default `-probe-addr` port.                             |
 

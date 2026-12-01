@@ -15,7 +15,7 @@ import (
 // snapshot of convenience: the Grafana dashboard in this repo and every downstream
 // alert rule group by these labels. If this test fails, the change is a breaking
 // change for users and needs a major version bump plus a migration note in
-// specs/001-reliability-hardening/contracts/metrics.md.
+// README.md's "Metrics Exported" section.
 var v1Golden = map[string]string{
 	"proc_process_top_cpu_percent":      "command,container_id,full_path,hostname,pid,ports,rank,runtime,user",
 	"proc_process_top_memory_bytes":     "command,container_id,full_path,hostname,pid,ports,rank,runtime,user",
