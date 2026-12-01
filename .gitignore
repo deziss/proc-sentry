@@ -1,1 +1,16 @@
+# Build and test output
+/proc-sentry
+/proc-sentry.exe
+/out/
+coverage.out
+*.test
+
+# Local environment overrides
+.env
+.env.*
+
+# Stale-file class that caused release clutter
+*.bak
+
+# Tooling scratch
 graphify-out/

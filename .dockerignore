@@ -1,1 +1,34 @@
+# Version control and tooling
+.git/
+.gitignore
+.agents/
+.claude/
+.specify/
 graphify-out/
+
+# Docs and planning artifacts are not needed to build the binary
+*.md
+specs/
+grafana_dashboard.json
+*.json
+
+# Backup and scratch files
+*.bak
+*.tmp
+*.log
+
+# Container files themselves
+Dockerfile
+.dockerignore
+docker-compose.yml
+k8s-manifest.yaml
+.github/
+
+# Build outputs
+/out/
+/proc-sentry
+/vendor/
+
+# Never copy local secrets or host config into the build context
+.env
+.env.*
