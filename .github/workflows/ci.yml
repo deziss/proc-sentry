@@ -18,9 +18,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  GO_VERSION: '1.24'
-
+# Every job reads the toolchain version from go.mod rather than a version
+# pinned here. An earlier revision pinned 1.24 while a dependency bump set
+# `go 1.26.0` in go.mod; Go then downloaded the newer toolchain mid-job, which
+# collided with the restored setup-go cache and left the toolchain missing its
+# `covdata` helper (`go: no such tool "covdata"`), failing the coverage step
+# even though every package printed `ok`. go.mod is the single source of truth.
 jobs:
   hygiene:
     name: Format, vet & module tidiness
@@ -29,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: gofmt
@@ -64,7 +67,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       # -race is the load-bearing gate: the exporter publishes an immutable
@@ -105,7 +108,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
       - name: Build
         env:
@@ -124,7 +127,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Run exporter and compare against /proc
@@ -175,8 +178,25 @@ jobs:
             sleep 1
           done
           curl -fsS localhost:9105/readyz
-          curl -fsS localhost:9105/metrics | grep -q '^proc_' \
-            || { echo "no proc_ metrics served"; exit 1; }
-          curl -fsS localhost:9105/metrics | grep -q 'proc_exporter_build_info' \
+
+          # Scrape once into a file and grep the file. Never pipe curl into
+          # `grep -q` under `set -o pipefail`: grep exits at the first match and
+          # closes the pipe, so curl dies with (23) "Failure writing output to
+          # destination" and pipefail turns a passing check into a failure. The
+          # bug only shows when the response is large enough for curl to still be
+          # writing, which is why it intermittently reddened this step.
+          scrape="$(mktemp)"
+          curl -fsS localhost:9105/metrics -o "$scrape"
+          grep -q '^proc_' "$scrape" || { echo "no proc_ metrics served"; exit 1; }
+          grep -q 'proc_exporter_build_info' "$scrape" \
             || { echo "build_info missing"; exit 1; }
+          for metric in proc_exporter_loop_stalled \
+                        proc_exporter_loop_heartbeat_seconds \
+                        proc_exporter_snapshot_age_seconds; do
+            grep -q "^$metric" "$scrape" \
+              || { echo "self-metric $metric missing"; exit 1; }
+          done
+          # Every error stage must be present at 0 before any error has occurred.
+          [ "$(grep -c '^proc_scrape_errors_total{' "$scrape")" -ge 4 ] \
+            || { echo "error stages are not all pre-seeded"; exit 1; }
           docker exec "$cid" /proc-sentry -healthprobe
