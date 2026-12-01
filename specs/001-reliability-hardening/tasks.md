@@ -248,20 +248,49 @@ tests-first with the test confirmed to fail when the fix was reverted.
       **both** directions, by extracting the literals from the package source rather than restating a
       list. Verify: `TestEveryErrorStageIsEmitted` (mutation-checked by renaming a stage in code).
       Also corrects the contract, which listed `system_stat`/`all_procs` stages that were never emitted.
+- [x] T059 Fix the two intermittent CI failures that reddened dependency branches while `master`
+      stayed green: (a) the docker smoke test piped `curl` into `grep -q` under `set -o pipefail`, so
+      grep closed the pipe at its first match and curl died with `(23)`, which pipefail propagated —
+      reproduced in a Linux container (piped form exits 141 / SIGPIPE, file-based form passes); the
+      step now scrapes once to a file and greps the file, and additionally asserts the three
+      loop/snapshot self-metrics and that all error stages are pre-seeded. (b) The coverage step
+      failed with `go: no such tool "covdata"` after every package printed `ok`, because CI pinned
+      Go 1.24 while a bump raised `go.mod` to `go 1.26.0`, so Go downloaded the newer toolchain into
+      a directory the restored `setup-go` cache had already populated; every job now uses
+      `go-version-file: go.mod`, making `go.mod` the single source of truth.
+      Verify: CI run on `c7dc62c` — all 9 jobs green, including docker smoke and coverage.
+- [x] T059b Attach the published image to each GitHub Release as a `docker load` archive plus SHA-256
+      checksums, for nodes that cannot reach `ghcr.io`. Exported from the already-published image by
+      digest (not rebuilt) and saved against a retagged copy so `docker load` restores a usable name.
+      gzip measured and rejected: layers are already compressed (1% saving). Backfilled onto `v1.0.0`
+      and verified end to end: anonymous HEAD 200 → download → `sha256sum -c` match → `docker load` →
+      container healthy on :9106 serving 76 `proc_` metric lines as `v1.0.0`/`3a1492b`.
 
 **Gate G5 (review round)**: `gofmt -l .` clean, `go vet ./...` and `GOOS=linux go vet ./...` exit 0,
 `go build ./...` exit 0, `go test ./...` green across all packages.
 
 ### Deviations from the task list
-- **T042 digest pinning: not done.** The Dockerfile builder is `golang:1.24-alpine` with no
-  `@sha256:` digest. Pinning to a digest copied from memory would be worse than not pinning, and
-  there is no registry access from this environment to resolve a current one. To finish: run
-  `docker buildx imagetools inspect golang:1.24-alpine` and pin both the `amd64` and `arm64`
-  platform digests, or add a Dependabot/Renovate rule that maintains the pin.
-- **T042/T044 image tag**: the manifest still references `deziss/proc-sentry:latest` with a comment
-  explaining why that is wrong for rollback. Changing the reference to a tag that does not exist in a
-  registry would break `kubectl apply` for anyone following the docs, so the choice is documented
-  rather than silently changed.
+- **T042 digest pinning: DONE (2026-12-01).** The Dockerfile builder is now
+  `golang:1.24-alpine@sha256:8bee1901f1e5...` (go1.24.13), resolved with
+  `docker buildx imagetools inspect` and confirmed stable across two resolutions. The digest points
+  at the multi-arch *index*, so `--platform linux/arm64` still resolves; pinning a single-platform
+  manifest would have broken the arm64 build. Verified `docker build` exits 0 and the resulting
+  container serves healthy probes. Only the builder is pinned: `scratch` adds no layers, so a digest
+  there is pure maintenance cost. Dependabot's docker ecosystem maintains the tag+digest pair, so the
+  pin cannot go stale (its preamble previously argued against pinning, which is now outdated).
+  **SC-011 ("two builds from one commit produce identical digests") also verified — and it needed a
+  real fix, not just the pin.** Three naive measurements were wrong and are recorded so they are not
+  repeated: (1) two *cached* builds matching proves nothing, BuildKit reuses the layer; (2) the Go
+  toolchain is already byte-deterministic (two `go build`s of this tree hash to the same SHA-256), so
+  the binary's contents were never the variable; (3) what varied was the binary's **mtime**, which the
+  layer tar records, so two `--no-cache` builds produced different layer digests from identical
+  bytes. Fix: `touch -d @0 /out/proc-sentry` in the build stage. With that plus
+  `--build-arg SOURCE_DATE_EPOCH=0`, two independent no-cache builds yield image ID `3ca1d81585be` and
+  identical layer digests. Attestations stay enabled for published releases; the attestation wrapper
+  is not part of the reproducibility claim about the image.
+- **T042/T044 image tag: DONE (2026-12-01).** `ghcr.io/deziss/proc-sentry:v1.0.0` now exists in the
+  registry (multi-arch, anonymously pullable, plus a `docker load` archive on the GitHub Release), so
+  `k8s-manifest.yaml` and `docker-compose.yml` pin that immutable tag instead of `latest`.
 - **T047 deletions: DONE (2026-12-01, for the v1.0.0 release).** Deleted `main.go.bak` (13,331 B
   tracked dead monolith), `Proc-Sentry Dashboard-1769505180289.json` (22,506 B; 6 panels, and it shares
   `uid: proc-sentry-v1` with `grafana_dashboard.json`, so importing both into one Grafana collides),

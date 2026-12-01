@@ -194,9 +194,17 @@ grep -rIn 'ATOP_' . --include='*.go' --include='*.md' --include='*.yml' --includ
 
 go test ./... -run TestCardinalityBudget -v
 
-# Reproducible image (SC-011): two builds from one commit ⇒ identical digest
-docker build -t ps:a . && docker build -t ps:b . \
-  && docker inspect --format='{{index .RepoDigests 0}}' ps:a ps:b
+# Reproducible image (SC-011): two builds from one commit ⇒ identical image ID.
+# --no-cache is mandatory: with a warm BuildKit cache the second build reuses
+# the first layer and the comparison passes without testing anything.
+# --provenance/--sbom off because attestations are a separate, deliberately
+# non-deterministic manifest wrapping the image.
+for n in a b; do
+  docker build --no-cache --provenance=false --sbom=false \
+    --build-arg SOURCE_DATE_EPOCH=0 -t "ps:$n" .
+done
+docker image inspect --format='{{.Id}} {{join .RootFS.Layers ","}}' ps:a ps:b
+# Both lines must match. RepoDigests is empty until push, so compare Id/Layers.
 ```
 
 ## 9. Fuzz targets (container ID detection, passwd parsing)
