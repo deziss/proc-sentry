@@ -1,7 +1,17 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: Build
-FROM golang:1.24-alpine AS builder
+#
+# Pinned by digest so a release is reproducible and a registry-side tag move
+# cannot silently change the toolchain that produced a published binary. The
+# digest was resolved from `docker buildx imagetools inspect golang:1.24-alpine`
+# (go1.24.13) and points at the multi-arch index, so `--platform linux/arm64`
+# still resolves correctly. Dependabot updates the tag and the digest together.
+#
+# The `scratch` runtime base is deliberately NOT pinned: it contributes no
+# layers, so its digest has no effect on the output. Only images that run code
+# during the build are worth the maintenance cost of a digest.
+FROM golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191 AS builder
 
 WORKDIR /app
 
@@ -21,10 +31,17 @@ COPY . .
 # silently implied; GOFLAGS=-trimpath keeps build paths out of panics. The
 # architecture is inherited from the builder platform, so `docker buildx build
 # --platform linux/arm64,linux/amd64` works without extra flags.
+# The Go toolchain is byte-deterministic for a fixed toolchain, source and
+# -ldflags (verified: two builds of this tree hash identically). What is NOT
+# deterministic is the mtime the binary inherits from the build, and that mtime
+# is recorded in the layer tar, so two builds of one commit otherwise produce
+# different layer digests. Zeroing it makes the layer byte-reproducible; combine
+# with --build-arg SOURCE_DATE_EPOCH=0 to also fix the image config timestamp.
 RUN CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -ldflags "-s -w \
       -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
-      -o /out/proc-sentry .
+      -o /out/proc-sentry . \
+    && touch -d @0 /out/proc-sentry
 
 # Sanity-check the artifact so a broken build fails here rather than at first scrape.
 # flag.Parse exits 2 on -h, so only grep's status matters in this pipeline.

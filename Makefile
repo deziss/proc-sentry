@@ -15,7 +15,7 @@ IMAGE   ?= ghcr.io/deziss/proc-sentry
 PLATFORMS := linux/amd64 linux/arm64 windows/amd64 darwin/arm64
 
 .PHONY: all check build test test-race cover fmt fmt-check vet tidy-check \
-        cross-build contract image manifest clean help
+        cross-build contract image manifest repro clean help
 
 all: check
 
@@ -93,6 +93,23 @@ image:
 ## manifest: validate the Kubernetes manifest against your kubectl schema
 manifest:
 	kubectl apply --dry-run=client -f k8s-manifest.yaml
+
+## repro: SC-011, two no-cache builds of this commit must yield one image ID.
+## --no-cache is the point: a warm BuildKit cache reuses the layer and the check
+## passes without testing anything. Attestations are off because they are a
+## separate, intentionally non-deterministic manifest around the image.
+repro:
+	@set -e; \
+	for n in a b; do \
+	  docker build --no-cache --provenance=false --sbom=false \
+	    --build-arg SOURCE_DATE_EPOCH=0 -t $(IMAGE):repro-$$n . >/dev/null; \
+	done; \
+	ida=$$(docker image inspect --format='{{.Id}}' $(IMAGE):repro-a); \
+	idb=$$(docker image inspect --format='{{.Id}}' $(IMAGE):repro-b); \
+	echo "a=$$ida"; echo "b=$$idb"; \
+	docker rmi $(IMAGE):repro-a $(IMAGE):repro-b >/dev/null; \
+	if [ "$$ida" = "$$idb" ]; then echo "reproducible: identical image IDs"; \
+	else echo "NOT reproducible"; exit 1; fi
 
 ## clean: remove local build output only (never caches or dependencies)
 clean:

@@ -208,7 +208,11 @@ target. It needs a POSIX shell (Git Bash or WSL on Windows); `make test-race` is
 make check
 make test-race   # Linux only
 make contract    # metric contract + docs consistency + cardinality
+make repro       # two --no-cache image builds must produce one image ID
 ```
+
+`make repro` is slow by design: it runs two `--no-cache` builds, because a warm BuildKit cache reuses
+the layer and would make the check pass without testing anything.
 
 ### Build
 
