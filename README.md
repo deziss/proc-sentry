@@ -296,6 +296,10 @@ docker run -d --rm --pid host \
 Pin the version tag rather than `latest` in production; see
 [DEPLOYMENT.md § Rollout](DEPLOYMENT.md#rollout) for why.
 
+Each release also attaches the `linux/amd64` image as a `docker load` archive with checksums, for
+hosts that cannot reach `ghcr.io` — see
+[DEPLOYMENT.md § Air-gapped nodes](DEPLOYMENT.md#air-gapped-nodes).
+
 Full guides:
 
 - [Docker Run](DEPLOYMENT.md#2-quick-start-docker)
