@@ -1,6 +1,21 @@
+# Local single-host deployment of proc-sentry.
+#
+#   docker compose up -d --build
+#   curl localhost:9105/metrics
+#   docker inspect --format '{{.State.Health.Status}}' proc-sentry
+#
+# pid: host plus the read-only /proc bind mount are what let the container see
+# the host's processes. Everything is read-only and the container runs as the
+# numeric nobody UID.
+
 services:
   proc-sentry:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+        DATE: ${DATE:-unknown}
     image: proc-sentry:latest
     container_name: proc-sentry
     restart: unless-stopped
@@ -10,19 +25,44 @@ services:
     volumes:
       - /proc:/host/proc:ro
       - /sys/fs/cgroup:/sys/fs/cgroup:ro
-      - /etc/passwd:/etc/passwd:ro
+      # Optional UID->name mapping. Absent entries fall back to numeric UIDs.
+      - /etc/passwd:/host/passwd:ro
     cap_add:
+      # Only needed to resolve /proc/<pid>/exe and fd links for other users'
+      # processes. Remove it to run with least privilege; the exporter then
+      # omits exec paths and port attribution instead of failing.
       - SYS_PTRACE
     security_opt:
-      - apparmor=unconfined
+      - no-new-privileges:true
     environment:
-      - PROC_HOSTNAME=${HOSTNAME:-my-host}
       - PROCFS_PATH=/host/proc
+      - PASSWD_PATH=/host/passwd
+      - PROC_HOSTNAME=${PROC_HOSTNAME:-${HOSTNAME:-local}}
+      - METRICS_PORT=9105
       - TOP_N=${proc_top_n:-40}
+      # Keep this at or below half the Prometheus scrape interval so /readyz
+      # keeps reporting the exporter as fresh.
       - SCRAPE_INTERVAL=${proc_scrape_interval:-5s}
       - ENABLE_DISK_IO=${proc_enable_disk_io:-true}
+      # ENABLE_PORTS adds a /proc/<pid>/fd scan per selected process; leave it
+      # off unless you need port attribution.
       - ENABLE_PORTS=${proc_enable_ports:-false}
+      - PORT_RESOLVE_BUDGET=${proc_port_resolve_budget:-250ms}
+      - LIVENESS_FAILURE_THRESHOLD=${proc_liveness_failure_threshold:-5}
+      # 0s derives 10 x SCRAPE_INTERVAL; liveness also fails if a pass blocks.
+      - LIVENESS_STALL_TIMEOUT=${proc_liveness_stall_timeout:-0s}
+      - METRIC_SCHEMA=${proc_metric_schema:-v1}
+    # The image is scratch, so the probe is the exporter binary itself.
+    healthcheck:
+      test: ["CMD", "/proc-sentry", "-healthprobe"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     read_only: true
+    tmpfs:
+      - /tmp
+    stop_grace_period: 15s
     logging:
       driver: "json-file"
       options:

@@ -1,0 +1,36 @@
+# Dependabot keeps the base image and module requirements current without anyone
+# hand-editing a digest. A digest pin copied by hand is worse than no pin: if it is
+# stale or wrong the build fails (or silently ships an older Go), and nothing tells
+# the next person to refresh it.
+#
+# With this in place, open a PR from Dependabot's "chore: bump ..." commit and the
+# diff shows exactly which digest changed, so the pin stays auditable.
+#
+# Dependabot's docker ecosystem also performs a "pin" update that ADDS a digest to an
+# unpinned base image, so the first such PR satisfies T042 without anyone typing a
+# digest by hand.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Group the builder and any future stages into one PR per week.
+    groups:
+      docker-base:
+        patterns:
+          - "*"
+
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      go-deps:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

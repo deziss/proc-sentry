@@ -1,3 +1,23 @@
+# proc-sentry DaemonSet
+#
+# Design notes for the reliability-critical settings:
+#
+# hostPID: true is required — without it the pod only sees its own process
+# namespace and exports nothing useful about the node.
+#
+# /proc is mounted read-only at /host/proc and pointed at with PROCFS_PATH.
+# The exporter never opens anything in /proc for writing (FR-004).
+#
+# The container image is `scratch`, so probes exec the exporter binary itself
+# via -healthprobe / -readyprobe instead of shelling out to wget. /readyz is
+# deliberately stricter than /healthz: it goes false when the collection loop
+# stops publishing fresh snapshots, so a stuck exporter is removed from the
+# Service endpoints instead of serving stale metrics forever.
+#
+# SYS_PTRACE is what allows /proc/<pid>/exe and /proc/<pid>/fd to be resolved
+# for other users' processes. Without it the exporter still runs and serves
+# metrics; exec paths and port attribution are simply omitted. Drop it if your
+# Pod Security policy forbids it.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -5,45 +25,116 @@ metadata:
   namespace: monitoring
   labels:
     app: proc-sentry
+    app.kubernetes.io/name: proc-sentry
 spec:
   selector:
     matchLabels:
       app: proc-sentry
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
   template:
     metadata:
       labels:
         app: proc-sentry
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9105"
+        prometheus.io/path: "/metrics"
     spec:
-      hostPID: true # Required to see host processes
-      hostNetwork: true # Optional: use if you want to use the host's IP
-      # If not using hostNetwork, ensure you have a Service defined.
+      hostPID: true
+      # hostNetwork is intentionally NOT enabled: the pod annotation scrape
+      # works over pod IP and avoids binding a node port. Enable it only if you
+      # must scrape by node address, and then set METRICS_PORT to a free port.
+      serviceAccountName: proc-sentry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 15
+      priorityClassName: system-cluster-critical
       containers:
         - name: proc-sentry
-          image: deziss/proc-sentry:latest
-          imagePullPolicy: Always
-          args: []
+          # Pin a digest or immutable tag in production; `latest` plus
+          # imagePullPolicy: Always makes rollbacks impossible to reason about.
+          image: ghcr.io/deziss/proc-sentry:v1.0.0
+          imagePullPolicy: IfNotPresent
           env:
             - name: PROCFS_PATH
               value: "/host/proc"
+            - name: PASSWD_PATH
+              value: "/host/passwd"
+            - name: PROC_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: METRICS_PORT
+              value: "9105"
             - name: TOP_N
               value: "40"
+            # SCRAPE_INTERVAL is how often the exporter reads /proc. Keep it at
+            # or below the Prometheus scrape interval / 2 so every scrape gets a
+            # snapshot fresh enough to pass /readyz.
             - name: SCRAPE_INTERVAL
               value: "5s"
             - name: ENABLE_DISK_IO
               value: "true"
             - name: ENABLE_PORTS
-              value: "true"
-            - name: PROC_HOSTNAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
+              value: "false"
+            # Bounds the /proc/<pid>/fd scan when ENABLE_PORTS is on, so a node
+            # with tens of thousands of processes cannot blow the scrape budget.
+            - name: PORT_RESOLVE_BUDGET
+              value: "250ms"
+            # /readyz fails after this many consecutive failed collection
+            # passes; /healthz tolerates more before restarting the pod.
+            - name: LIVENESS_FAILURE_THRESHOLD
+              value: "5"
+            # Liveness also fails when the loop has not started a pass within
+            # this long. 0 derives 10 x SCRAPE_INTERVAL (50s here), which is
+            # deliberately ~3x the readiness window (3 x SCRAPE_INTERVAL) so a
+            # merely slow exporter leaves the Service first and only a wedged
+            # one is restarted. With periodSeconds 30 and failureThreshold 4
+            # below, a real wedge is detected in roughly 50s + 120s.
+            - name: LIVENESS_STALL_TIMEOUT
+              value: "0s"
+            # "v1" preserves the historic label set. Set "v2" to drop
+            # rank/ports/full_path and shrink series count (see
+            # specs/001-reliability-hardening/contracts/metrics.md).
+            - name: METRIC_SCHEMA
+              value: "v1"
+          ports:
+            - name: metrics
+              containerPort: 9105
+          startupProbe:
+            exec:
+              command: ["/proc-sentry", "-readyprobe"]
+            periodSeconds: 5
+            failureThreshold: 24 # 2 minutes of grace for a slow node
+          readinessProbe:
+            exec:
+              command: ["/proc-sentry", "-readyprobe"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            exec:
+              command: ["/proc-sentry", "-healthprobe"]
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
           resources:
-            limits:
-              memory: 64Mi
-              cpu: 100m
             requests:
-              memory: 32Mi
               cpu: 10m
+              memory: 32Mi
+            # Memory scales with TOP_N and process count, not with scrape rate.
+            # Raise the limit before raising TOP_N past ~200.
+            limits:
+              cpu: 200m
+              memory: 128Mi
           volumeMounts:
             - name: proc
               mountPath: /host/proc
@@ -52,23 +143,30 @@ spec:
               mountPath: /sys/fs/cgroup
               readOnly: true
             - name: passwd
-              mountPath: /etc/passwd
+              mountPath: /host/passwd
               readOnly: true
           securityContext:
+            allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            privileged: false
             capabilities:
-              add:
-                - SYS_PTRACE
+              drop: ["ALL"]
+              add: ["SYS_PTRACE"]
       volumes:
         - name: proc
           hostPath:
             path: /proc
+            type: Directory
         - name: cgroup
           hostPath:
             path: /sys/fs/cgroup
+            type: Directory
+        # Optional: maps UIDs to user names. If /etc/passwd is absent the
+        # exporter falls back to emitting the numeric UID.
         - name: passwd
           hostPath:
             path: /etc/passwd
+            type: FileOrCreate
 ---
 apiVersion: v1
 kind: Service
@@ -81,7 +179,37 @@ spec:
   selector:
     app: proc-sentry
   ports:
-    - port: 9105
-      targetPort: 9105
-      name: metrics
+    - name: metrics
+      port: 9105
+      targetPort: metrics
   type: ClusterIP
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: proc-sentry
+  namespace: monitoring
+automountServiceAccountToken: false
+---
+# Optional: lets Prometheus Operator discover the DaemonSet without hand-written
+# scrape jobs. Apply only if the ServiceMonitor CRD exists in the cluster.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: proc-sentry
+  namespace: monitoring
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: proc-sentry
+  namespaceSelector:
+    matchNames: ["monitoring"]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      # Must be >= the exporter's SCRAPE_INTERVAL, and the exporter must be
+      # configured with SCRAPE_INTERVAL <= interval / 2 for /readyz to stay green.
+      interval: 15s
+      scrapeTimeout: 10s
