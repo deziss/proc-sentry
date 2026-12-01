@@ -170,6 +170,22 @@ which build a node is running, which defeats `proc_exporter_build_info`, and it 
 onto a new image during a rollout you did not schedule. With a pinned tag, leave
 `imagePullPolicy: IfNotPresent`.
 
+### Air-gapped nodes
+
+Each release also attaches the `linux/amd64` image to the GitHub Release as a `docker load` archive
+plus a SHA-256 checksum file, for nodes that cannot reach `ghcr.io`:
+
+```bash
+curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.0.0/proc-sentry_1.0.0_linux-amd64.tar
+curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.0.0/proc-sentry_1.0.0_checksums.txt
+sha256sum -c proc-sentry_1.0.0_checksums.txt
+docker load -i proc-sentry_1.0.0_linux-amd64.tar
+```
+
+`docker load` restores the tag `ghcr.io/deziss/proc-sentry:v1.0.0`, so the published manifests apply
+unchanged. The archive is exported from the published image by digest, not rebuilt, so it is the same
+image a `docker pull` would give you. Only amd64 ships as a file; pull `arm64` from the registry.
+
 ## 5. Configuration Reference
 
 The exporter is configured entirely via environment variables.

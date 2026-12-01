@@ -115,11 +115,45 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Attaches the image as a downloadable file for environments that cannot
+      # reach ghcr.io (air-gapped nodes, locked-down proxies). The archive is
+      # exported from the *already published* amd64 variant pulled by digest, so
+      # the file is byte-for-byte the image this release just published rather
+      # than a fresh rebuild of the same source.
+      - name: Export image archive
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -eu
+          mkdir -p dist
+          amd64="$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}" \
+            | jq -r '.manifests[] | select(.platform.os=="linux" and .platform.architecture=="amd64") | .digest')"
+          test -n "${amd64}"
+          docker pull --platform linux/amd64 "${IMAGE}@${amd64}"
+          # Tag before saving so `docker load` restores a usable name instead of
+          # a bare image ID.
+          docker tag "${IMAGE}@${amd64}" "${IMAGE}:${VERSION}"
+          name="proc-sentry_${VERSION#v}_linux-amd64"
+          docker save "${IMAGE}:${VERSION}" -o "dist/${name}.tar"
+          (cd dist && sha256sum "${name}.tar" > "proc-sentry_${VERSION#v}_checksums.txt")
+          ls -l dist
+          cat "dist/proc-sentry_${VERSION#v}_checksums.txt"
+
       - name: Build release notes
         env:
           VERSION: ${{ needs.image.outputs.version }}
           IMAGE: ${{ needs.image.outputs.image }}
           DIGEST: ${{ needs.image.outputs.digest }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
           set -eu
           prev="$(git tag --list 'v*' --sort=-v:refname | grep -vx "${VERSION}" | head -n1 || true)"
@@ -134,6 +168,17 @@ jobs:
             printf '```\n\n'
             printf 'Multi-arch `linux/amd64` and `linux/arm64`. Digest: `%s`.\n\n' "${DIGEST}"
             printf 'Pull it anonymously (no `docker login` needed for a public package).\n\n'
+            printf '## Offline image file\n\n'
+            printf 'For hosts that cannot reach ghcr.io, the `linux/amd64` image is attached to this\n'
+            printf 'release as a `docker load` archive (plus its SHA-256 checksums):\n\n'
+            printf '```bash\n'
+            printf 'curl -LO %s/releases/download/%s/proc-sentry_%s_linux-amd64.tar\n' \
+              "${REPO_URL}" "${VERSION}" "${VERSION#v}"
+            printf 'curl -LO %s/releases/download/%s/proc-sentry_%s_checksums.txt\n' \
+              "${REPO_URL}" "${VERSION}" "${VERSION#v}"
+            printf 'sha256sum -c proc-sentry_%s_checksums.txt\n' "${VERSION#v}"
+            printf 'docker load -i proc-sentry_%s_linux-amd64.tar\n' "${VERSION#v}"
+            printf '```\n\n'
             if [ -n "${prev}" ]; then
               printf '## Changes since %s\n\n' "${prev}"
               git log --no-merges --pretty='- %s (`%h`)' "${prev}..${VERSION}"
@@ -152,3 +197,4 @@ jobs:
           body_path: notes.md
           generate_release_notes: false
           prerelease: ${{ contains(needs.image.outputs.version, '-') }}
+          files: dist/*
