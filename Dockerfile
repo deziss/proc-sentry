@@ -11,7 +11,7 @@
 # The `scratch` runtime base is deliberately NOT pinned: it contributes no
 # layers, so its digest has no effect on the output. Only images that run code
 # during the build are worth the maintenance cost of a digest.
-FROM golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191 AS builder
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 WORKDIR /app
 
