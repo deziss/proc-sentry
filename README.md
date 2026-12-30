@@ -315,7 +315,7 @@ docker run -d --rm --pid host \
   -v /proc:/host/proc:ro -v /etc/passwd:/host/passwd:ro \
   -e PROCFS_PATH=/host/proc -e PASSWD_PATH=/host/passwd \
   -p 9105:9105 \
-  ghcr.io/deziss/proc-sentry:v1.0.0
+  ghcr.io/deziss/proc-sentry:v1.1.0
 ```
 
 Pin the version tag rather than `latest` in production; see

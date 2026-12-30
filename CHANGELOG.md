@@ -1,9 +1,10 @@
 # Changelog
 
-Release notes for tagged versions come from the commit log (see [DEPLOYMENT.md](DEPLOYMENT.md)).
-This file holds changes that are not released yet.
+Notable changes per released version, newest first.
 
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-30
 
 ### Added
 
