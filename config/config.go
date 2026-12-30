@@ -50,6 +50,10 @@ type Config struct {
 	// Without this term such a process serves stale metrics with a 200 health check
 	// forever and is never restarted.
 	LivenessStallTimeout time.Duration
+
+	// MCPToken enables the read-only /mcp endpoint when set. Empty means there is no
+	// endpoint. It is never logged.
+	MCPToken string
 }
 
 // ReadinessTimeout is how long a snapshot may go without being replaced before the
@@ -187,6 +191,13 @@ func Load() (*Config, error) {
 		cfg.LivenessStallTimeout = d
 	}
 
+	if v := strings.TrimSpace(os.Getenv("MCP_TOKEN")); v != "" {
+		if len(v) < minMCPTokenLen {
+			return nil, fmt.Errorf("MCP_TOKEN must be at least %d characters; generate one with: openssl rand -hex 32", minMCPTokenLen)
+		}
+		cfg.MCPToken = v
+	}
+
 	if v := os.Getenv("PROC_HOSTNAME"); v != "" {
 		cfg.Hostname = v
 	} else {
@@ -201,6 +212,10 @@ func Load() (*Config, error) {
 
 	return cfg, nil
 }
+
+// minMCPTokenLen is the shortest MCP_TOKEN accepted. The token is the only thing standing
+// between the network and the process list, so a short one is refused rather than warned about.
+const minMCPTokenLen = 32
 
 func parseBool(name, v string) (bool, error) {
 	b, err := strconv.ParseBool(v)

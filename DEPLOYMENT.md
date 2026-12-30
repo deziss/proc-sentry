@@ -26,7 +26,7 @@ docker run -d \
   -p 9105:9105 \
   -e PROCFS_PATH=/host/proc \
   -e PASSWD_PATH=/etc/passwd \
-  ghcr.io/deziss/proc-sentry:v1.0.0
+  ghcr.io/deziss/proc-sentry:v1.1.0
 ```
 
 > **Note on `/proc`**: We mount the host's `/proc` to `/host/proc` inside the container and set `PROCFS_PATH=/host/proc`. This is the most compatible way to run on systems with strict AppArmor policies or Read-Only filesystems, preventing permission errors.
@@ -55,7 +55,7 @@ defaults. The minimum useful file is:
 ```yaml
 services:
   proc-sentry:
-    image: ghcr.io/deziss/proc-sentry:v1.0.0
+    image: ghcr.io/deziss/proc-sentry:v1.1.0
     container_name: proc-sentry
     restart: unless-stopped
     read_only: true
@@ -158,7 +158,7 @@ Images are published to `ghcr.io/deziss/proc-sentry` by `.github/workflows/relea
 
 | Tag | Example | Use |
 |:----|:--------|:----|
-| `v1.0.0` | `ghcr.io/deziss/proc-sentry:v1.0.0` | **Pin this.** Immutable, per-release. |
+| `v1.1.0` | `ghcr.io/deziss/proc-sentry:v1.1.0` | **Pin this.** Immutable, per-release. |
 | `latest` | `ghcr.io/deziss/proc-sentry:latest` | Newest release; convenient, not reproducible. |
 
 `ghcr.io` is the canonical registry. The published manifests in this repository already reference a
@@ -176,13 +176,13 @@ Each release also attaches the `linux/amd64` image to the GitHub Release as a `d
 plus a SHA-256 checksum file, for nodes that cannot reach `ghcr.io`:
 
 ```bash
-curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.0.0/proc-sentry_1.0.0_linux-amd64.tar
-curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.0.0/proc-sentry_1.0.0_checksums.txt
-sha256sum -c proc-sentry_1.0.0_checksums.txt
-docker load -i proc-sentry_1.0.0_linux-amd64.tar
+curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.1.0/proc-sentry_1.1.0_linux-amd64.tar
+curl -LO https://github.com/deziss/proc-sentry/releases/download/v1.1.0/proc-sentry_1.1.0_checksums.txt
+sha256sum -c proc-sentry_1.1.0_checksums.txt
+docker load -i proc-sentry_1.1.0_linux-amd64.tar
 ```
 
-`docker load` restores the tag `ghcr.io/deziss/proc-sentry:v1.0.0`, so the published manifests apply
+`docker load` restores the tag `ghcr.io/deziss/proc-sentry:v1.1.0`, so the published manifests apply
 unchanged. The archive is exported from the published image by digest, not rebuilt, so it is the same
 image a `docker pull` would give you. Only amd64 ships as a file; pull `arm64` from the registry.
 

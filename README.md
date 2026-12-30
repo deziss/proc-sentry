@@ -94,6 +94,26 @@ proc-sentry/
 └── grafana_dashboard.json    # Grafana dashboard
 ```
 
+## MCP endpoint
+
+With `MCP_TOKEN` set, the exporter also serves a read-only [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `POST /mcp` on the metrics port, for agent hosts. It answers from the snapshot the collection loop already published, so a request never reads `/proc`.
+
+Tools: `list_top_cpu_processes`, `list_top_memory_processes`, `list_top_disk_processes` (`direction`: `read` or `write`), `get_process` (by `pid`), `get_scan_summary`, and `get_exporter_health`. Each takes a `limit` (1-500, default 10) where a list is returned.
+
+Connect with `Authorization: Bearer <MCP_TOKEN>` and check it by hand:
+
+```sh
+export MCP_TOKEN=$(openssl rand -hex 32)
+curl -s http://127.0.0.1:9105/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_top_cpu_processes","arguments":{"limit":5}}}'
+```
+
+What it shows is what the metrics already show: the short process name (`command_name`, the same as the `command` label), the user, runtime, CPU, memory, disk counters, ports and exe path. Full command lines are never read or shown. Requests with a foreign `Origin` header get 403. Bodies are limited to 1 MiB. GET answers 405, and there is no event stream.
+
+The metrics port is plain HTTP and listens on every interface by default, so the token travels in cleartext. Keep the port on a private network, or put a TLS-terminating proxy in front of it, before enabling the endpoint outside a trusted network.
+
 ## Configuration
 
 The exporter is configured entirely via environment variables. Invalid values cause a startup failure with a clear error message.
@@ -114,6 +134,7 @@ Every variable is validated at startup: an invalid value exits non-zero with a m
 | `LIVENESS_FAILURE_THRESHOLD` | `3` | Consecutive failed collection passes before `/healthz` reports unhealthy. Valid range: 1-100. `/readyz` is stricter and uses snapshot freshness (`3 x SCRAPE_INTERVAL`). |
 | `LIVENESS_STALL_TIMEOUT` | `0s` | How long the collection loop may go without *starting* a pass before `/healthz` reports unhealthy. `0` derives it as `10 x SCRAPE_INTERVAL`; otherwise 1s-30m. This catches a pass blocked in an uninterruptible read (a hung NFS/FUSE mount is the usual cause), which never counts as a failure because it never returns. |
 | `METRIC_SCHEMA` | `v1` | `v1` keeps the historic label set (`pid,user,command,runtime,rank,hostname,container_id,ports,full_path`). `v2` narrows value-metric labels to `pid,hostname` and moves volatile attributes to `proc_process_info`, so rank or listener changes stop creating new series. Both label sets are pinned by `collector/schema_test.go`. |
+| `MCP_TOKEN` | unset | Enables the read-only `/mcp` endpoint (see [MCP endpoint](#mcp-endpoint)) when set. Must be at least 32 characters. Unset means there is no endpoint. Never logged. |
 
 ## Health & Readiness
 
@@ -294,7 +315,7 @@ docker run -d --rm --pid host \
   -v /proc:/host/proc:ro -v /etc/passwd:/host/passwd:ro \
   -e PROCFS_PATH=/host/proc -e PASSWD_PATH=/host/passwd \
   -p 9105:9105 \
-  ghcr.io/deziss/proc-sentry:v1.0.0
+  ghcr.io/deziss/proc-sentry:v1.1.0
 ```
 
 Pin the version tag rather than `latest` in production; see

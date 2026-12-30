@@ -16,6 +16,7 @@ import (
 	"github.com/deziss/proc-sentry/collector"
 	"github.com/deziss/proc-sentry/config"
 	"github.com/deziss/proc-sentry/internal"
+	"github.com/deziss/proc-sentry/internal/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -80,6 +81,16 @@ func main() {
 	// Kept as an alias so existing probe configurations keep working.
 	mux.Handle("/health", pc.ProbeHandler(false))
 	mux.Handle("/readyz", pc.ProbeHandler(true))
+	// The read-only MCP endpoint is served only when MCP_TOKEN is set. This port is plain
+	// HTTP on every interface by default, so the token crosses the network in cleartext.
+	if cfg.MCPToken != "" {
+		h, err := mcp.New(pc, cfg.MCPToken, version)
+		if err != nil {
+			log.Fatalf("Configuration error: %v", err)
+		}
+		mux.Handle("/mcp", h)
+		log.Printf("MCP endpoint enabled at /mcp on :%s (read-only). The port is plain HTTP, so keep it private or front it with TLS.", cfg.Port)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

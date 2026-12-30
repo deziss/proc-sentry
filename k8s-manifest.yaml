@@ -61,7 +61,7 @@ spec:
         - name: proc-sentry
           # Pin a digest or immutable tag in production; `latest` plus
           # imagePullPolicy: Always makes rollbacks impossible to reason about.
-          image: ghcr.io/deziss/proc-sentry:v1.0.0
+          image: ghcr.io/deziss/proc-sentry:v1.1.0
           imagePullPolicy: IfNotPresent
           env:
             - name: PROCFS_PATH

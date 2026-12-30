@@ -435,6 +435,11 @@ func (h Health) Live() bool {
 	return h.ConsecutiveFailures < h.LivenessThreshold && !h.LoopStalled
 }
 
+// Published returns the most recent published snapshot, or nil before the first pass. The
+// snapshot is immutable, so a reader needs no lock; a reader must not write to it. Reading
+// it does not touch /proc.
+func (c *ProcCollector) Published() *Snapshot { return c.snapshot.Load() }
+
 // Health returns the current self-state.
 func (c *ProcCollector) Health() Health {
 	now := time.Now()
